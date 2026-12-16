@@ -114,12 +114,13 @@ GOTIFY_URL=https://gotify.example.com/ GOTIFY_TOKEN=cGVla2Fib29v npm start
 
 ### Releasing
 
+Bump the version in a pull request and merge it:
+
 ```sh
 npm version 1.2.3 --no-git-tag-version   # bump package.json and package-lock.json
 git commit -am "Release 1.2.3"
-git tag v1.2.3
-git push origin main v1.2.3
 ```
 
-The tag must match the `package.json` version. CI then publishes the image tags above for both
-architectures and creates a GitHub release with generated notes.
+On `main`, CI sees a `package.json` version without a `v1.2.3` tag, publishes the image tags above
+for both architectures and then creates the GitHub release (with generated notes), which creates the
+tag. Pushes that do not change the version only publish the `main` image tag. No tag is pushed by hand.
