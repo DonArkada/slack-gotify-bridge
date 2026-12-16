@@ -68,11 +68,12 @@ Use this when TrueNAS itself runs the bridge (Apps must be set up on the TrueNAS
    Or use the Custom App form with the same image, tag `2`, the two variables and **Host Network** on.
 2. The webhook URL for the next section is `http://localhost:31662`.
 
-### On another host or a MikroTik container
+### On another host
 
-Run the image anywhere the sender can reach, with `LISTEN_HOST=0.0.0.0` so it listens on the
-network. The arm64 image runs on RouterOS containers (e.g. CCR2116). The webhook URL is then
-`http://<that host>:31662`.
+Run the image on any Docker-compatible host the sender can reach, with `LISTEN_HOST=0.0.0.0` so it
+listens on the network. Both amd64 and arm64 are published, so ARM boards (Raspberry Pi and the like),
+ARM NAS boxes and routers or firewalls that can run OCI containers work as well as a regular server.
+The webhook URL is then `http://<that host>:31662`.
 
 ## Configure the TrueNAS alert service
 
