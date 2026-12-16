@@ -1,50 +1,63 @@
-# TrueNAS Gotify Adapter
+# Slack → Gotify bridge
 
-TrueNAS does not natively provide a way to send alerts and notifications to a [Gotify](https://gotify.net/) server. This project "abuses" the TrueNAS **Slack** alert integration by exposing a fake Slack webhook endpoint that forwards alerts to your Gotify server.
+Many apps can send alerts to a **Slack incoming webhook** but not to [Gotify](https://gotify.net/).
+This small service pretends to be that webhook: it accepts Slack-style `{"text": "..."}` posts and
+forwards each one to a Gotify server as a message. The first line of the text becomes the Gotify
+title, the rest the message body.
 
 > [!NOTE]
-> Slack is **not** required at all for this integration to work.
+> Slack is **not** required at all. Nothing is sent to Slack.
+
+The typical case is **TrueNAS**, whose alert services include Slack but not Gotify - the setup for it
+is below. Anything else that posts a Slack-style `text` field works the same way.
+
+Origin: a fork of [AsierZunzu/truenas-gotify-adapter](https://github.com/AsierZunzu/truenas-gotify-adapter)
+(TypeScript rewrite, tests, releases), itself based on
+[ZTube/truenas-gotify-adapter](https://github.com/ZTube/truenas-gotify-adapter). This fork adds a
+multi-arch image (amd64 + arm64), a request timeout and an optional message priority. Public domain
+([Unlicense](LICENSE)), like both of them.
 
 ## Configuration
 
 The container is configured through the following environment variables:
 
-| Variable       | Description                | Example                       |
-| -------------- | -------------------------- | ----------------------------- |
-| `GOTIFY_URL`   | URL of your Gotify server  | `https://gotify.example.com/` |
-| `GOTIFY_TOKEN` | Gotify application token   | `cGVla2Fib29v`                |
-| `LISTEN_HOST`  | Address to listen on (optional, defaults to `127.0.0.1`) | `0.0.0.0` |
-| `VERIFY_CERT`  | Set to `false` to accept self-signed Gotify certificates (optional, insecure) | `false` |
+| Variable          | Description | Example |
+| ----------------- | ----------- | ------- |
+| `GOTIFY_URL`      | URL of your Gotify server | `https://gotify.example.com/` |
+| `GOTIFY_TOKEN`    | Gotify **application** token (one app per sender keeps their messages apart) | `cGVla2Fib29v` |
+| `GOTIFY_PRIORITY` | Message priority 0-10 (optional, defaults to the Gotify application's own default) | `8` |
+| `LISTEN_HOST`     | Address to listen on (optional, defaults to `127.0.0.1`) | `0.0.0.0` |
+| `VERIFY_CERT`     | Set to `false` to accept self-signed Gotify certificates (optional, insecure) | `false` |
 
-The adapter listens on port `31662`.
+The bridge listens on port `31662` and accepts `POST` on `/` and `/message`.
 
-## Installation
+Responses tell the sender what happened: Gotify's own status code when it answered, `400` for a post
+without a `text` field, `502` when Gotify cannot be reached and `504` when it does not answer within
+10 seconds.
 
-### Step 1: Deploy the adapter
+> [!WARNING]
+> The endpoint has no authentication - anyone who can reach it can post to your Gotify application.
+> Keep the default `LISTEN_HOST=127.0.0.1` when the sender runs on the same host, and only listen on a
+> network address inside a network you trust.
 
-Choose **one** of the following options.
+## Image
 
-#### Option A: Custom App (UI)
+`ghcr.io/donarkada/slack-gotify-bridge`, for `linux/amd64` and `linux/arm64` - see [Versions](#versions)
+for the tags.
 
-1. Go to **Apps → Discover Apps → Custom App**.
-2. Fill in the form:
-   - **Application Name**: e.g. `truenas-gotify`
-   - **Image Repository**: `ghcr.io/asierzunzu/truenas-gotify-adapter`
-   - **Image Tag**: `2` (see [Versions](#versions))
-   - **Environment Variables**: add `GOTIFY_URL` and `GOTIFY_TOKEN` (see [Configuration](#configuration)).
-   - **Network Configuration**: check **Host Network**.
-3. Click **Save**.
+## Running it
 
-#### Option B: Install via YAML
+### On TrueNAS (Custom App)
 
-1. Go to **Apps → Discover Apps → Custom App → Install via YAML**.
-2. Paste the following, replacing the placeholder values:
+Use this when TrueNAS itself runs the bridge (Apps must be set up on the TrueNAS system).
+
+1. Go to **Apps → Discover Apps → Custom App → Install via YAML** and paste, replacing the placeholders:
 
    ```yaml
    services:
-     gotify-truenas-adapter:
-       container_name: gotify-truenas-adapter
-       image: ghcr.io/asierzunzu/truenas-gotify-adapter:2
+     slack-gotify-bridge:
+       container_name: slack-gotify-bridge
+       image: ghcr.io/donarkada/slack-gotify-bridge:2
        restart: unless-stopped
        environment:
          - GOTIFY_URL=<your gotify url> # e.g. https://gotify.example.com/
@@ -52,30 +65,40 @@ Choose **one** of the following options.
        network_mode: host
    ```
 
-3. Click **Save**.
+   Or use the Custom App form with the same image, tag `2`, the two variables and **Host Network** on.
+2. The webhook URL for the next section is `http://localhost:31662`.
 
-### Step 2: Configure the TrueNAS alert service
+### On another host or a MikroTik container
+
+Run the image anywhere the sender can reach, with `LISTEN_HOST=0.0.0.0` so it listens on the
+network. The arm64 image runs on RouterOS containers (e.g. CCR2116). The webhook URL is then
+`http://<that host>:31662`.
+
+## Configure the TrueNAS alert service
 
 1. Go to **System → Alert Settings → Add**.
 2. Fill in the form:
    - **Type**: `Slack`
-   - **Webhook URL**: `http://localhost:31662`
+   - **Webhook URL**: `http://localhost:31662` (same-host app) or `http://<bridge host>:31662`
 3. Click **Send Test Alert** to verify the connection.
 4. Click **Save**.
 
 ## Versions
 
-Releases follow [semantic versioning](https://semver.org/) and are listed on the [releases page](https://github.com/AsierZunzu/truenas-gotify-adapter/releases). Each release publishes several image tags:
+Releases follow [semantic versioning](https://semver.org/) and are listed on the
+[releases page](https://github.com/DonArkada/slack-gotify-bridge/releases). Each release publishes
+several image tags:
 
 | Tag      | Updates to                                         |
 | -------- | -------------------------------------------------- |
 | `2`      | the latest `2.x.y` release (recommended)           |
-| `2.0`    | the latest `2.0.y` release                         |
-| `2.0.0`  | nothing, pinned to that exact release              |
+| `2.1`    | the latest `2.1.y` release                         |
+| `2.1.0`  | nothing, pinned to that exact release              |
 | `latest` | the latest release, including breaking changes     |
 | `main`   | the latest commit, unreleased                      |
 
-TrueNAS does not update Custom Apps automatically when a new image is published for their tag. The running version is printed in the app logs on startup.
+Container hosts do not update automatically when a new image is published for their tag. The running
+version is printed in the logs on startup.
 
 ## Development
 
@@ -97,4 +120,5 @@ git tag v1.2.3
 git push origin main v1.2.3
 ```
 
-The tag must match the `package.json` version. CI then publishes the image tags above and creates a GitHub release with generated notes.
+The tag must match the `package.json` version. CI then publishes the image tags above for both
+architectures and creates a GitHub release with generated notes.
