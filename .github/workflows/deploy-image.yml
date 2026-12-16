@@ -68,7 +68,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Multi-arch: arm64 runs on a MikroTik container host, amd64 on TrueNAS/PCs
+      # Multi-arch: amd64 for servers and NAS boxes, arm64 for ARM boards and appliances
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
