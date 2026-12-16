@@ -5,7 +5,13 @@ export interface AdapterConfig {
   gotifyUrl: string;
   // Gotify application token
   gotifyToken: string;
+  // Message priority; omitted means Gotify uses the application's default
+  priority?: number;
+  // Give up on Gotify after this long, so the sender is not left hanging
+  timeoutMs?: number;
 }
+
+export const DEFAULT_TIMEOUT_MS = 10_000;
 
 // Split a Slack-style alert text into a Gotify title (first line) and message (the rest)
 export function parseAlert(text: string): { title: string; message: string } {
@@ -30,13 +36,15 @@ function readBody(req: IncomingMessage): Promise<string> {
 
 // Send an arbitrary alert to Gotify
 async function sendGotifyMessage(config: AdapterConfig, title: string, message: string): Promise<Response> {
-  const body: { message: string; title?: string } = { message };
+  const body: { message: string; title?: string; priority?: number } = { message };
   if (title) body.title = title;
+  if (config.priority !== undefined) body.priority = config.priority;
 
   return fetch(config.gotifyUrl, {
     method: "POST",
     headers: { "X-Gotify-Key": config.gotifyToken, "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(config.timeoutMs ?? DEFAULT_TIMEOUT_MS),
   });
 }
 
@@ -69,6 +77,12 @@ export function createAdapter(config: AdapterConfig): Server {
     try {
       resp = await sendGotifyMessage(config, title, message);
     } catch (err) {
+      // AbortSignal.timeout() rejects with a DOMException named TimeoutError
+      if (err instanceof Error && err.name === "TimeoutError") {
+        console.log(`>> Gotify did not answer within ${config.timeoutMs ?? DEFAULT_TIMEOUT_MS} ms\n`);
+        res.writeHead(504).end();
+        return;
+      }
       console.log(`>> Could not reach gotify: ${err instanceof Error ? err.message : err}\n`);
       res.writeHead(502).end();
       return;

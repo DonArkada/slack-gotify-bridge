@@ -40,6 +40,8 @@ describe("adapter", () => {
   let gotify: Server;
   let adapter: Server;
   let adapterUrl: string;
+  // The stub Gotify's url, for tests that need their own adapter instance
+  let gotifyUrlForOthers: string;
 
   before(async () => {
     gotify = createServer((req, res) => {
@@ -50,8 +52,8 @@ describe("adapter", () => {
         res.writeHead(gotifyStatus).end();
       });
     });
-    const gotifyUrl = await listen(gotify);
-    adapter = createAdapter({ gotifyUrl: normalizeGotifyUrl(gotifyUrl), gotifyToken: "secret" });
+    gotifyUrlForOthers = await listen(gotify);
+    adapter = createAdapter({ gotifyUrl: normalizeGotifyUrl(gotifyUrlForOthers), gotifyToken: "secret" });
     adapterUrl = await listen(adapter);
   });
 
@@ -92,6 +94,40 @@ describe("adapter", () => {
   it("returns 404 for unknown routes and methods", async () => {
     assert.equal((await post("/other", "{}")).status, 404);
     assert.equal((await fetch(adapterUrl)).status, 404);
+  });
+
+  it("sends no priority unless one is configured", async () => {
+    gotifyStatus = 200;
+    await post("/", JSON.stringify({ text: "Test" }));
+    assert.equal((received.at(-1)!.body as Record<string, unknown>).priority, undefined);
+  });
+
+  it("forwards the configured priority", async () => {
+    const withPriority = createAdapter({ gotifyUrl: normalizeGotifyUrl(gotifyUrlForOthers), gotifyToken: "secret", priority: 8 });
+    const url = await listen(withPriority);
+    try {
+      const resp = await fetch(url, { method: "POST", body: JSON.stringify({ text: "Pool degraded\nDisk failed" }) });
+      assert.equal(resp.status, 200);
+      assert.deepEqual(received.at(-1)!.body, { title: "Pool degraded", message: "Disk failed", priority: 8 });
+    } finally {
+      withPriority.close();
+    }
+  });
+
+  it("returns 504 when Gotify does not answer in time", async () => {
+    // Accepts the connection but never responds
+    const silent = createServer(() => {});
+    const silentUrl = await listen(silent);
+    const impatient = createAdapter({ gotifyUrl: normalizeGotifyUrl(silentUrl), gotifyToken: "secret", timeoutMs: 200 });
+    const url = await listen(impatient);
+    try {
+      const resp = await fetch(url, { method: "POST", body: JSON.stringify({ text: "Test" }) });
+      assert.equal(resp.status, 504);
+    } finally {
+      impatient.close();
+      silent.closeAllConnections();
+      silent.close();
+    }
   });
 
   it("returns 502 when Gotify is unreachable", async () => {
