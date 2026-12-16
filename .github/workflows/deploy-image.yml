@@ -1,9 +1,12 @@
 name: Create and publish a Docker image
 
+# Releases come from a version bump, not from pushing a tag: when main's
+# package.json version has no v<version> tag yet, this run publishes the
+# semver image tags and creates the GitHub release, which creates the tag.
+# Other pushes to main only publish the `main` image tag.
 on:
   push:
     branches: ['main']
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -16,6 +19,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      release: ${{ steps.release.outputs.release }}
 
     steps:
       - name: Checkout repository
@@ -36,14 +42,26 @@ jobs:
       - name: Test
         run: npm test
 
-      - name: Check release tag matches package.json version
-        if: startsWith(github.ref, 'refs/tags/v')
+      # A release is due when main carries a version that has no tag yet.
+      # Never on pull requests or other branches.
+      - name: Decide whether this run releases
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           version=$(node -p "require('./package.json').version")
-          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
-            exit 1
+          release=false
+          if [[ "$GITHUB_EVENT_NAME" != "pull_request" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+            if gh api "repos/${GH_REPO}/git/ref/tags/v${version}" >/dev/null 2>&1; then
+              echo "v${version} is already released - publishing the main image tag only"
+            else
+              release=true
+              echo "v${version} has no tag yet - this run releases it"
+            fi
           fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "release=${release}" >> "$GITHUB_OUTPUT"
 
   build-and-push-image:
     needs: check
@@ -80,11 +98,13 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          # Release tag v1.2.3 publishes 1.2.3, 1.2, 1 and latest; pushes to main publish main
+          # A release of 1.2.3 publishes 1.2.3, 1.2, 1 and latest; every push to main publishes main
+          flavor: latest=false
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
+            type=semver,pattern={{version}},value=v${{ needs.check.outputs.version }},enable=${{ needs.check.outputs.release == 'true' }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ needs.check.outputs.version }},enable=${{ needs.check.outputs.release == 'true' }}
+            type=semver,pattern={{major}},value=v${{ needs.check.outputs.version }},enable=${{ needs.check.outputs.release == 'true' }}
+            type=raw,value=latest,enable=${{ needs.check.outputs.release == 'true' }}
             type=ref,event=branch
 
       - name: Build and push Docker image
@@ -97,16 +117,19 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+  # Runs only after the images are published, so a release always has its
+  # image. Creating the release creates the v<version> tag on this commit.
   release:
-    needs: build-and-push-image
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, build-and-push-image]
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
     steps:
-      - name: Create GitHub release
+      - name: Create GitHub release and tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          VERSION: ${{ needs.check.outputs.version }}
+        run: gh release create "v${VERSION}" --target "$GITHUB_SHA" --title "v${VERSION}" --generate-notes
