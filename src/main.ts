@@ -27,6 +27,18 @@ const gotifyUrl = process.env.GOTIFY_URL || fail("Set Gotify Endpoint via 'GOTIF
 // Example: cGVla2Fib29v
 const gotifyToken = process.env.GOTIFY_TOKEN || fail("Set Gotify App Token via 'GOTIFY_TOKEN={token}'!");
 
+// Optional message priority (Gotify accepts integers 0-10). Unset means
+// Gotify falls back to the application's default priority.
+function parsePriority(value: string | undefined): number | undefined {
+  if (value === undefined || value === "") return undefined;
+  const priority = Number(value);
+  if (!Number.isInteger(priority) || priority < 0 || priority > 10) {
+    fail(`GOTIFY_PRIORITY must be an integer from 0 to 10, got '${value}'`);
+  }
+  return priority;
+}
+const priority = parsePriority(process.env.GOTIFY_PRIORITY);
+
 if (!VERIFY_CERT) {
   // Gotify is the only outbound TLS destination of this process,
   // so disabling verification process-wide is equivalent
@@ -34,7 +46,7 @@ if (!VERIFY_CERT) {
   console.log("WARNING: Running without certificate validation of the gotify endpoint");
 }
 
-const server = createAdapter({ gotifyUrl: normalizeGotifyUrl(gotifyUrl), gotifyToken });
+const server = createAdapter({ gotifyUrl: normalizeGotifyUrl(gotifyUrl), gotifyToken, priority });
 server.listen(PORT, LISTEN_HOST, () =>
   console.log(`${pkg.name} v${pkg.version} listening on http://${LISTEN_HOST}:${PORT}`),
 );
